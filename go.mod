@@ -1,4 +1,4 @@
-module wheel
+module sourcecraft.dev/pawel-deg/wheel
 
 go 1.26.2
 
