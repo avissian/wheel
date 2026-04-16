@@ -1,130 +1,31 @@
-// wheel.go
+// Package wheel генерирует анимированные GIF-колёса фортуны.
 package wheel
 
 import (
-	"image"
 	"image/color"
 	"image/gif"
 	"math"
-	"math/rand"
 	"os"
 
 	"github.com/fogleman/gg"
 	"github.com/golang/freetype/truetype"
+	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
 )
 
-const (
-	imgSize     = 500
-	margin      = 30
-	centerR     = 25
-	fontSize    = 22.0
-	totalFrames = 60
-	fullSpins   = 5
-	weightBase  = 3 // базовый сдвиг: w = 1/(hits+base), не даёт весу обнулиться
-)
-
-// Participant — участник колеса с историей выпадений.
-type Participant struct {
-	Label string
-	Hits  int
-}
-
-func computeWeights(items []Participant) []float64 {
-	weights := make([]float64, len(items))
-	for i, p := range items {
-		weights[i] = 1.0 / float64(p.Hits+weightBase)
-	}
-	return weights
-}
-
-func weightedRandom(weights []float64) int {
-	total := 0.0
-	for _, w := range weights {
-		total += w
-	}
-	r := rand.Float64() * total
-	cumulative := 0.0
-	for i, w := range weights {
-		cumulative += w
-		if r <= cumulative {
-			return i
-		}
-	}
-	return len(weights) - 1
-}
-
-// hslToRGB конвертирует HSL (h: 0-360, s: 0-1, l: 0-1) в color.RGBA.
-func hslToRGB(h, s, l float64) color.RGBA {
-	h = math.Mod(h, 360)
-	if h < 0 {
-		h += 360
-	}
-
-	c := (1 - math.Abs(2*l-1)) * s
-	x := c * (1 - math.Abs(math.Mod(h/60, 2)-1))
-	m := l - c/2
-
-	var r, g, b float64
-	switch {
-	case h < 60:
-		r, g, b = c, x, 0
-	case h < 120:
-		r, g, b = x, c, 0
-	case h < 180:
-		r, g, b = 0, c, x
-	case h < 240:
-		r, g, b = 0, x, c
-	case h < 300:
-		r, g, b = x, 0, c
-	default:
-		r, g, b = c, 0, x
-	}
-
-	return color.RGBA{
-		R: uint8(math.Round((r + m) * 255)),
-		G: uint8(math.Round((g + m) * 255)),
-		B: uint8(math.Round((b + m) * 255)),
-		A: 0xFF,
-	}
-}
-
-// generateColors создаёт n гарантированно различных цветов.
-// Используем золотой угол (~137.5°) для максимального контраста соседей.
-func generateColors(n int) []color.RGBA {
-	colors := make([]color.RGBA, n)
-
-	// Золотой угол — соседние цвета максимально далеки на цветовом круге
-	goldenAngle := 137.508
-
-	for i := 0; i < n; i++ {
-		hue := math.Mod(float64(i)*goldenAngle, 360)
-
-		// Чередуем светлость чтобы даже близкие оттенки отличались
-		lightness := 0.60
-		if i%2 == 1 {
-			lightness = 0.72
-		}
-
-		colors[i] = hslToRGB(hue, 0.65, lightness)
-	}
-
-	return colors
-}
-
-// GenerateWheel генерирует анимацию колеса и возвращает победителя и GIF в памяти.
-func GenerateWheel(items []Participant) (winner string, anim *gif.GIF, err error) {
+// GenerateWheel выбирает победителя и генерирует анимацию колеса в памяти.
+func GenerateWheel(items []Participant, anim AnimationType) (winner string, g *gif.GIF, err error) {
 	n := len(items)
 	if n == 0 {
 		return "", nil, nil
 	}
 
-	// Вычисляем веса и угловые размеры секторов
 	weights := computeWeights(items)
 	totalWeight := 0.0
 	for _, w := range weights {
 		totalWeight += w
 	}
+
 	sectorAngles := make([]float64, n)
 	cumAngles := make([]float64, n)
 	cum := 0.0
@@ -135,10 +36,8 @@ func GenerateWheel(items []Participant) (winner string, anim *gif.GIF, err error
 	}
 
 	winnerIdx := weightedRandom(weights)
-	finalAngle := 360.0*fullSpins + cumAngles[winnerIdx] + sectorAngles[winnerIdx]/2.0
-
-	// Генерируем ровно столько цветов, сколько секторов
 	sectorColors := generateColors(n)
+	palette := buildPalette(sectorColors)
 
 	f, err := truetype.Parse(goregular.TTF)
 	if err != nil {
@@ -150,113 +49,23 @@ func GenerateWheel(items []Participant) (winner string, anim *gif.GIF, err error
 	cx := float64(imgSize) / 2.0
 	cy := float64(imgSize) / 2.0
 
-	anim = &gif.GIF{}
-	palette := buildPalette(sectorColors)
-
-	for frame := 0; frame < totalFrames; frame++ {
-		t := float64(frame) / float64(totalFrames-1)
-		ease := 1.0 - math.Pow(1.0-t, 3)
-		angle := finalAngle * ease
-
-		dc := gg.NewContext(imgSize, imgSize)
-		dc.SetFontFace(face)
-
-		dc.SetHexColor("#2C3E50")
-		dc.Clear()
-
-		// Секторы
-		for i := 0; i < n; i++ {
-			startDeg := cumAngles[i] - angle - 90
-			endDeg := startDeg + sectorAngles[i]
-			startRad := gg.Radians(startDeg)
-			endRad := gg.Radians(endDeg)
-
-			dc.NewSubPath()
-			dc.MoveTo(cx, cy)
-			dc.DrawArc(cx, cy, wheelR, startRad, endRad)
-			dc.ClosePath()
-			dc.SetColor(sectorColors[i])
-			dc.Fill()
-
-			dc.NewSubPath()
-			dc.MoveTo(cx, cy)
-			dc.DrawArc(cx, cy, wheelR, startRad, endRad)
-			dc.ClosePath()
-			dc.SetColor(color.White)
-			dc.SetLineWidth(2)
-			dc.Stroke()
-		}
-
-		// Текст
-		for i, item := range items {
-			startDeg := cumAngles[i] - angle - 90
-			midDeg := startDeg + sectorAngles[i]/2.0
-			midRad := gg.Radians(midDeg)
-
-			tw, _ := dc.MeasureString(item.Label)
-
-			rInner := float64(centerR) + 10
-			rOuter := wheelR - 15
-			available := rOuter - rInner
-
-			rCenter := rInner + available/2.0
-
-			scale := 1.0
-			if tw > available {
-				scale = available / tw
-			}
-
-			dc.Push()
-			px := cx + rCenter*math.Cos(midRad)
-			py := cy + rCenter*math.Sin(midRad)
-			dc.Translate(px, py)
-			dc.Rotate(midRad)
-			dc.Scale(scale, scale)
-
-			dc.SetColor(color.Black)
-			dc.DrawStringAnchored(item.Label, 0, 0, 0.5, 0.35)
-			dc.Pop()
-		}
-
-		// Центральный круг
-		dc.DrawCircle(cx, cy, float64(centerR))
-		dc.SetColor(color.White)
-		dc.FillPreserve()
-		dc.SetHexColor("#333333")
-		dc.SetLineWidth(2)
-		dc.Stroke()
-
-		// Стрелка
-		arrowY := float64(margin) - 5
-		dc.NewSubPath()
-		dc.MoveTo(cx-15, arrowY-18)
-		dc.LineTo(cx+15, arrowY-18)
-		dc.LineTo(cx, arrowY+15)
-		dc.ClosePath()
-		dc.SetColor(color.RGBA{0xFF, 0x00, 0x00, 0xFF})
-		dc.FillPreserve()
-		dc.SetColor(color.White)
-		dc.SetLineWidth(2)
-		dc.Stroke()
-
-		palettedImg := imageToPaletted(dc.Image(), palette)
-		anim.Image = append(anim.Image, palettedImg)
-
-		delay := 5
-		if frame == totalFrames-1 {
-			delay = 200
-		}
-		anim.Delay = append(anim.Delay, delay)
+	switch anim {
+	case AnimInnerSpin:
+		g = renderInnerSpin(items, sectorColors, palette, face,
+			cumAngles, sectorAngles, winnerIdx, cx, cy, wheelR)
+	case AnimSlotMachine:
+		g = renderSlotMachine(items, sectorColors, palette, face, winnerIdx)
+	default:
+		g = renderClassic(items, sectorColors, palette, face,
+			cumAngles, sectorAngles, winnerIdx, cx, cy, wheelR)
 	}
 
-	anim.LoopCount = 0
-
-	return items[winnerIdx].Label, anim, nil
+	return items[winnerIdx].Label, g, nil
 }
 
-// GenerateWheelGIF — удобная обёртка: генерирует колесо и сохраняет GIF в файл.
-func GenerateWheelGIF(items []Participant, filename string) (winner string, err error) {
-	winner, anim, err := GenerateWheel(items)
+// GenerateWheelGIF генерирует колесо и сохраняет GIF в файл.
+func GenerateWheelGIF(items []Participant, filename string, anim AnimationType) (winner string, err error) {
+	winner, g, err := GenerateWheel(items, anim)
 	if err != nil {
 		return "", err
 	}
@@ -267,59 +76,172 @@ func GenerateWheelGIF(items []Participant, filename string) (winner string, err 
 	}
 	defer file.Close()
 
-	if err := gif.EncodeAll(file, anim); err != nil {
+	if err := gif.EncodeAll(file, g); err != nil {
 		return "", err
 	}
 
 	return winner, nil
 }
 
-func buildPalette(sectorColors []color.RGBA) color.Palette {
-	palette := color.Palette{
-		color.RGBA{0x2C, 0x3E, 0x50, 0xFF}, // фон
-		color.White,
-		color.Black,
-		color.RGBA{0xFF, 0x00, 0x00, 0xFF}, // стрелка
-		color.RGBA{0x33, 0x33, 0x33, 0xFF}, // обводка
-	}
+// renderClassic — классическая анимация: колесо вращается, стрелка сверху неподвижна.
+func renderClassic(items []Participant, sectorColors []color.RGBA, palette color.Palette,
+	face font.Face, cumAngles, sectorAngles []float64,
+	winnerIdx int, cx, cy, wheelR float64) *gif.GIF {
 
-	for _, c := range sectorColors {
-		palette = append(palette, c)
-	}
+	n := len(items)
+	finalAngle := 360.0*fullSpins + cumAngles[winnerIdx] + sectorAngles[winnerIdx]/2.0
 
-	// Промежуточные оттенки для сглаживания
-	bg := color.RGBA{0x2C, 0x3E, 0x50, 0xFF}
-	steps := min((256-len(palette))/len(sectorColors), 16)
-	if steps < 2 {
-		steps = 2
-	}
+	g := &gif.GIF{}
 
-	for _, c := range sectorColors {
-		for s := 1; s < steps; s++ {
-			t := float64(s) / float64(steps)
-			mixed := color.RGBA{
-				R: uint8(float64(c.R)*t + float64(bg.R)*(1-t)),
-				G: uint8(float64(c.G)*t + float64(bg.G)*(1-t)),
-				B: uint8(float64(c.B)*t + float64(bg.B)*(1-t)),
-				A: 0xFF,
-			}
-			palette = append(palette, mixed)
+	for frame := 0; frame < totalFrames; frame++ {
+		t := float64(frame) / float64(totalFrames-1)
+		ease := 1.0 - math.Pow(1.0-t, 3)
+		angle := finalAngle * ease
+
+		dc := gg.NewContext(imgSize, imgSize)
+		dc.SetFontFace(face)
+		dc.SetHexColor("#2C3E50")
+		dc.Clear()
+
+		drawSectors(dc, n, cumAngles, sectorAngles, sectorColors, cx, cy, wheelR, angle)
+		drawLabels(dc, items, cumAngles, sectorAngles, cx, cy, float64(centerR), wheelR, angle)
+		drawCenterCircle(dc, cx, cy, float64(centerR))
+		drawFixedArrow(dc, cx)
+
+		palettedImg := imageToPaletted(dc.Image(), palette)
+		g.Image = append(g.Image, palettedImg)
+		delay := 5
+		if frame == totalFrames-1 {
+			delay = 200
 		}
-		if len(palette) >= 250 {
-			break
-		}
+		g.Delay = append(g.Delay, delay)
 	}
 
-	return palette
+	g.LoopCount = 0
+	return g
 }
 
-func imageToPaletted(img image.Image, palette color.Palette) *image.Paletted {
-	bounds := img.Bounds()
-	palettedImg := image.NewPaletted(bounds, palette)
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			palettedImg.Set(x, y, img.At(x, y))
+// renderInnerSpin — колесо неподвижно, внутренний кружок с красной стрелкой вращается.
+func renderInnerSpin(items []Participant, sectorColors []color.RGBA, palette color.Palette,
+	face font.Face, cumAngles, sectorAngles []float64,
+	winnerIdx int, cx, cy, wheelR float64) *gif.GIF {
+
+	n := len(items)
+
+	// Угол середины победного сектора в системе координат статичного колеса.
+	// Секторы рисуются с -90° смещением (первый сектор начинается сверху).
+	winnerMidDeg := cumAngles[winnerIdx] - 90 + sectorAngles[winnerIdx]/2.0
+	winnerMidRad := gg.Radians(winnerMidDeg)
+
+	// Стрелка делает fullSpins полных оборотов и останавливается напротив победного сектора.
+	finalArrowAngle := 2*math.Pi*fullSpins + winnerMidRad
+
+	g := &gif.GIF{}
+
+	for frame := 0; frame < totalFrames; frame++ {
+		t := float64(frame) / float64(totalFrames-1)
+		ease := 1.0 - math.Pow(1.0-t, 3)
+		arrowAngle := finalArrowAngle * ease
+
+		dc := gg.NewContext(imgSize, imgSize)
+		dc.SetFontFace(face)
+		dc.SetHexColor("#2C3E50")
+		dc.Clear()
+
+		// Колесо статично (wheelAngle = 0).
+		drawSectors(dc, n, cumAngles, sectorAngles, sectorColors, cx, cy, wheelR, 0)
+		drawLabels(dc, items, cumAngles, sectorAngles, cx, cy, float64(spinnerR), wheelR, 0)
+		drawCenterCircle(dc, cx, cy, float64(spinnerR))
+		drawRotatingArrow(dc, cx, cy, float64(spinnerR), arrowAngle)
+
+		palettedImg := imageToPaletted(dc.Image(), palette)
+		g.Image = append(g.Image, palettedImg)
+		delay := 5
+		if frame == totalFrames-1 {
+			delay = 200
 		}
+		g.Delay = append(g.Delay, delay)
 	}
-	return palettedImg
+
+	g.LoopCount = 0
+	return g
+}
+
+// renderSlotMachine — барабан игрового автомата: участники прокручиваются вертикально,
+// победитель останавливается в центральной (выделенной) строке.
+func renderSlotMachine(items []Participant, sectorColors []color.RGBA, palette color.Palette,
+	face font.Face, winnerIdx int) *gif.GIF {
+
+	const (
+		slotW       = 380 // ширина барабана
+		itemH       = 60  // высота одной строки
+		windowY     = 40  // отступ сверху до начала окна
+		slotRepeats = 5   // сколько полных проходов по списку делает барабан
+	)
+
+	n := len(items)
+	slotX := float64(imgSize-slotW) / 2
+	visibleCount := (imgSize - 2*windowY) / itemH // сколько строк видно в окне (= 7)
+	centerSlot := visibleCount / 2                 // индекс центральной строки (= 3)
+
+	// Итоговая прокрутка (в пикселях): барабан прошёл slotRepeats полных кругов
+	// и победитель встал точно по центру окна.
+	posFinal := float64((slotRepeats*n + winnerIdx - centerSlot) * itemH)
+
+	g := &gif.GIF{}
+
+	for frame := 0; frame < totalFrames; frame++ {
+		t := float64(frame) / float64(totalFrames-1)
+		ease := 1.0 - math.Pow(1.0-t, 3)
+		pos := posFinal * ease
+
+		dc := gg.NewContext(imgSize, imgSize)
+		dc.SetFontFace(face)
+		dc.SetHexColor("#2C3E50")
+		dc.Clear()
+
+		topReelIdx := int(pos / itemH)
+		yOffset := math.Mod(pos, itemH)
+
+		// Рисуем видимые строки барабана (+1 снизу для плавности прокрутки).
+		for vi := 0; vi <= visibleCount+1; vi++ {
+			ri := topReelIdx + vi
+			itemY := float64(windowY) - yOffset + float64(vi)*float64(itemH)
+			isWinner := frame == totalFrames-1 && vi == centerSlot
+
+			drawSlotItem(dc, slotX, itemY, slotW, itemH,
+				items[ri%n].Label, sectorColors[ri%n], isWinner)
+		}
+
+		// Маскирующие полосы — перекрывают строки, вышедшие за пределы окна.
+		dc.SetHexColor("#2C3E50")
+		dc.DrawRectangle(0, 0, imgSize, windowY)
+		dc.Fill()
+		dc.DrawRectangle(0, float64(windowY+visibleCount*itemH), imgSize, windowY)
+		dc.Fill()
+
+		// Красная рамка вокруг центральной строки — целевая зона для победителя.
+		centerY := float64(windowY + centerSlot*itemH)
+		dc.SetColor(color.RGBA{R: 0xFF, A: 0xFF})
+		dc.SetLineWidth(3)
+		dc.DrawRectangle(slotX-2, centerY-2, slotW+4, float64(itemH)+4)
+		dc.Stroke()
+
+		// Белая рамка всего окна барабана.
+		dc.SetColor(color.White)
+		dc.SetLineWidth(2)
+		dc.DrawRectangle(slotX, windowY, slotW, float64(visibleCount*itemH))
+		dc.Stroke()
+
+		palettedImg := imageToPaletted(dc.Image(), palette)
+		g.Image = append(g.Image, palettedImg)
+		delay := 5
+		if frame == totalFrames-1 {
+			delay = 200
+		}
+		g.Delay = append(g.Delay, delay)
+	}
+
+	g.LoopCount = 0
+	return g
 }
