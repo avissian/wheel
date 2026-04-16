@@ -11,7 +11,20 @@ const (
 	// AnimSlotMachine — участники прокручиваются как барабан игрового автомата,
 	// победитель останавливается в центре выделенной строки.
 	AnimSlotMachine
+
+	// animationTypeCount — число вариантов анимации; держите последним в блоке iota.
+	animationTypeCount
 )
+
+// AnimationTypes возвращает срез всех зарегистрированных вариантов анимации.
+// Удобно для случайного выбора без перечисления констант вручную.
+func AnimationTypes() []AnimationType {
+	out := make([]AnimationType, animationTypeCount)
+	for i := range out {
+		out[i] = AnimationType(i)
+	}
+	return out
+}
 
 const (
 	imgSize     = 500
