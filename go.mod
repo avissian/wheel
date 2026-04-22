@@ -1,4 +1,4 @@
-module sourcecraft.dev/pawel-deg/wheel
+module github.com/avissian/wheel
 
 go 1.26.2
 
