@@ -122,12 +122,25 @@ func drawRotatingArrow(dc *gg.Context, cx, cy, r, arrowAngle float64) {
 // drawSlotItem рисует одну строку барабана слот-машины.
 // isWinner подсвечивает строку красной рамкой на последнем кадре.
 func drawSlotItem(dc *gg.Context, x, y, w, h float64, label string, bg color.RGBA, isWinner bool) {
+	const padX = 12.0
+
 	dc.SetColor(bg)
 	dc.DrawRectangle(x, y, w, h)
 	dc.Fill()
 
+	tw, _ := dc.MeasureString(label)
+	available := w - 2*padX
+	scale := 1.0
+	if available > 0 && tw > available {
+		scale = available / tw
+	}
+
 	dc.SetColor(color.Black)
-	dc.DrawStringAnchored(label, x+w/2, y+h/2, 0.5, 0.35)
+	dc.Push()
+	dc.Translate(x+w/2, y+h/2)
+	dc.Scale(scale, scale)
+	dc.DrawStringAnchored(label, 0, 0, 0.5, 0.35)
+	dc.Pop()
 
 	if isWinner {
 		dc.SetColor(color.RGBA{R: 0xFF, A: 0xFF})

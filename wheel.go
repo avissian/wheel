@@ -133,8 +133,8 @@ func renderInnerSpin(items []Participant, sectorColors []color.RGBA, palette col
 	winnerMidDeg := cumAngles[winnerIdx] - 90 + sectorAngles[winnerIdx]/2.0
 	winnerMidRad := gg.Radians(winnerMidDeg)
 
-	// Стрелка делает fullSpins полных оборотов и останавливается напротив победного сектора.
-	finalArrowAngle := 2*math.Pi*fullSpins + winnerMidRad
+	// +π/2: остриё при 0 рисовано вдоль (0,−1), тогда как направление к сектору — (cos θ, sin θ).
+	finalArrowAngle := 2*math.Pi*fullSpins + math.Pi/2 + winnerMidRad
 
 	g := &gif.GIF{}
 
